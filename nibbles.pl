@@ -136,8 +136,12 @@ while (1) {
     }
     say "Your length was $length!";
     my $ans = 1;
+    my $flag = 0;
     while ($ans > 0) {
-	say "Play again? (y/n) ";
+	unless ($flag) {
+	    say "Play again? (y/n) ";
+	    $flag = 1;
+	}
 	my $c = ReadKey(0);
 	$ans = -1 if ($c eq 'n' || $c eq 'N');
 	$ans = 0 if ($c eq 'y' || $c eq 'Y');
