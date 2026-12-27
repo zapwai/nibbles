@@ -1,6 +1,13 @@
+# David Ferrone, Dec 26, 2026
+## Use wasd or arrow keys to move
 use v5.38;
+use Term::ANSIColor;
 use Term::ReadKey;
 ReadMode('cbreak');
+END { ReadMode('restore'); }
+use Time::HiRes qw( time );
+my $MOVES = 8;			# movements per second
+my $interval = 1 / $MOVES;
 
 my $WIDTH = 80;
 my $HEIGHT = 20;
@@ -8,19 +15,20 @@ my $HEIGHT = 20;
 sub draw($headx, $heady, $b, $a) {
     my @body = @$b;
     my @apple = @$a;
-    say "" x ($HEIGHT + 5);
+    # Clear screen and position top left
+    print "\033[2J\033[H";
     for my $j (0 .. $HEIGHT) {
 	for my $i (0 .. $WIDTH) {
 	    if ($j == 0 || $j == $HEIGHT || $i == 0 || $i == $WIDTH) {
 		print "#";
 	    } elsif ($headx == $i && $heady == $j) {
-		print "+";
+		print colored("+", "red");
 	    } else {
 		my $pt = "$i $j";
 		if (grep {$pt eq $_} @body) {
-		    print "+";
+		    print colored("+", "bright_red");
 		} elsif (grep {$pt eq $_} @apple) {
-		    print "*";
+		    print colored("*", "green");
 		} else {
 		    print " ";
 		}
@@ -30,46 +38,54 @@ sub draw($headx, $heady, $b, $a) {
     }
 }
 
-sub input() {
-    # chomp (my $line = <STDIN>);
-    # my $c = substr $line, 0, 1;
-    my $c = ReadKey(0);
-    my ($dx, $dy) = (0, 0);
-    if ($c eq 'w') {
-	$dy = -1;
-    } elsif ($c eq 's') {
-	$dy = 1;
-    } elsif ($c eq 'a') {
-	$dx = -1;
-    } elsif ($c eq 'd') {
-	$dx = 1;
+sub input($c, $dx, $dy) {
+    my ($two, $three) = ('0', '0');
+    if (defined $c) {
+	if ($c eq "\e") {
+	    $two = ReadKey(0);
+	    $three = ReadKey(0);
+	}
+	if ($c eq 'w' || $three eq 'A') {
+	    unless ($dy == 1) { # prevent moving left to right or up to down
+		$dy = -1;
+		$dx = 0;
+	    }
+	} elsif ($c eq 's' || $three eq 'B') {
+	    unless ($dy == -1) {
+		$dy = 1;
+		$dx = 0;
+	    }
+	} elsif ($c eq 'a' || $three eq 'D') {
+	    unless ($dx == 1) {
+		$dx = -1;
+		$dy = 0;
+	    }
+	} elsif ($c eq 'd' || $three eq 'C') {
+	    unless ($dx == -1) {
+		$dx = 1;
+		$dy = 0;
+	    }
+	}
     }
     return ($dx, $dy);
 }
 
 sub update($dx, $dy, $headx, $heady, $length, $body, $apple) {
-    return 0 if ($dx == $dy);
     my $pt = "$$headx $$heady";
-    $$headx += $dx;
-    $$heady += $dy;
-    my $prev_pt = $$body[$#$body];
-    #return 0 if ("$$headx $$heady" eq $prev_pt);
-    # should prevent user from moving backwards
-    if (collision($$headx, $$heady, $body)) {
-	say "\t\tACK! GAME OVER\n";
-	return 1;
-    }
     push @$body, $pt;
     
+    $$headx += $dx;
+    $$heady += $dy;
+
+    my $new_pt = "$$headx $$heady";
     for my $i (0 .. $#$apple) {
-	if ($pt eq $$apple[$i]) {
+	if ($new_pt eq $$apple[$i]) {
 	    $$length++;
 	    splice @$apple, $i, 1;
 	    last;
 	}
     }
     shift @$body if (scalar @$body > $$length);
-    return 0;
 }
 
 sub collision($i, $j, $b) {
@@ -88,20 +104,44 @@ sub generate_apple() {
     return "$x $y";
 }
 
-
 while (1) {
-    say "Use wasd to move";
     my ($headx, $heady) = ($WIDTH/2, $HEIGHT/2);
     my @body = ();
     my $length = 1;
     my $N = 3 + int 10*rand;
     my @apple = map {generate_apple()} (1 .. $N);
+    my $last_move = time();
+    my ($dx, $dy) = (1, 0);
+    my ($next_dx, $next_dy) = ($dx, $dy);
+    my $turn_pending = 0;
     while (1) {
-	last if (update(input(), \$headx, \$heady, \$length, \@body, \@apple));
-	draw($headx, $heady, \@body, \@apple);
+	my $now = time();
+	my $c = ReadKey(-1);
+	if (defined $c && !$turn_pending) {
+	    ($next_dx, $next_dy) = input($c, $dx, $dy);
+	    $turn_pending = 1 if ($next_dx != $dx || $next_dy != $dy);
+	}
+	if ($now - $last_move >= $interval) {
+	    ($dx, $dy) = ($next_dx, $next_dy);
+	    $turn_pending = 0;
+	    update($dx, $dy, \$headx, \$heady, \$length, \@body, \@apple);
+	    draw($headx, $heady, \@body, \@apple);
+	    last if (collision($headx, $heady, \@body));
+	    if (0 == @apple) {
+		$N = 3 + int 10*rand;
+		@apple = map {generate_apple()} (1 .. $N);
+	    }
+	    $last_move = $now;
+	}
     }
-    say "Play again? (y/n) ";
-    my $c = ReadKey(0);
-    last unless ($c eq 'y' || $c eq 'Y');
+    say "Your length was $length!";
+    my $ans = 1;
+    while ($ans > 0) {
+	say "Play again? (y/n) ";
+	my $c = ReadKey(0);
+	$ans = -1 if ($c eq 'n' || $c eq 'N');
+	$ans = 0 if ($c eq 'y' || $c eq 'Y');
+    }
+    last if ($ans == -1);
 }
-ReadMode('restore');
+
